@@ -1,5 +1,7 @@
 # dsh-theme-colorizer
 
+![Color theme](asset/dsh-color-theme.jpeg)
+
 A DeepSeek Harness (DSH) plugin that adds customizable color themes to the DeepSeek Web UI. The user selects a color theme on the Settings page, and the chosen theme's `--dsw-alias-*` CSS token overrides are applied on top of the active light/dark base palette.
 
 ## Features
@@ -59,7 +61,7 @@ User picks "Forest Green" in Settings
 
 ### Prerequisites
 
-- A working DeepSeek Harness installation (the `deepseek-harness` repository checkout at `E:\Deepseek\deepseek-harness`)
+- A working DeepSeek Harness installation (the `deepseek-harness` repository checkout)
 - The DSH web app is built and running (`pnpm run dev:web` or `dsh web`)
 
 ### Step 1: Place the plugin in the packages directory
@@ -107,7 +109,7 @@ Edit `packages/bundle/web-app/package.json` and add `"dsh-theme-colorizer": "wor
 ### Step 5: Install and build
 
 ```powershell
-cd E:\Deepseek\deepseek-harness
+cd deepseek-harness
 pnpm install
 pnpm run build:lib:client
 pnpm run build:web
@@ -137,15 +139,6 @@ pnpm run dev:web
 3. In the General section, you should see the **"Color Theme"** row with five colored swatches
 4. Click a swatch — the UI colors should update immediately
 5. The selection persists across page reloads (it is stored in the DSH user-settings document)
-
-## Troubleshooting
-
-### `[UNRESOLVED_ENTRY] Cannot resolve entry module lib/types/index.js`
-
-This means tsdown ran before TypeScript emitted `lib/types/index.js` — i.e. `tsc -b` did not compile this package. The DSH build compiles first (`tsc -b` emits `lib/types/*.js`) and bundles second (tsdown reads those files). The two usual causes:
-
-1. **The package is not a project reference.** Add `{ "path": "./packages/client/dsh-theme-colorizer" }` to the `references` array of `tsconfig.client.json` (Step 2), then run `pnpm run build:lib:client`.
-2. **tsdown ran directly.** Run the full pipeline — `pnpm run build:lib:client` — instead of `tsdown` / `pnpm run bundle` alone. After a successful build, the directory `packages/client/dsh-theme-colorizer/lib/types/` should contain `index.js`, `invariant.js`, and `client/index.js`.
 
 ## File structure
 
