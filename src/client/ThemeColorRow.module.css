@@ -1,0 +1,63 @@
+.group {
+  padding: 0;
+}
+
+.title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--dsw-alias-label-secondary);
+  margin-bottom: 10px;
+  line-height: 20px;
+}
+
+.swatchRow {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.swatch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: 1px solid var(--dsw-alias-border-l1);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1);
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s;
+  min-width: 72px;
+}
+
+.swatch:hover {
+  border-color: var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-2);
+}
+
+.swatch.selected {
+  border-color: var(--dsw-alias-brand-primary);
+  background: var(--dsw-alias-bg-layer-2);
+  box-shadow: 0 0 0 1px var(--dsw-alias-brand-primary);
+}
+
+.swatchColor {
+  display: block;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 2px solid var(--dsw-alias-border-l1);
+  flex-shrink: 0;
+}
+
+.swatch.selected .swatchColor {
+  border-color: var(--dsw-alias-brand-primary);
+}
+
+.swatchLabel {
+  font-size: 11px;
+  color: var(--dsw-alias-label-primary);
+  line-height: 16px;
+  white-space: nowrap;
+  text-align: center;
+}
