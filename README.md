@@ -64,65 +64,106 @@ User picks "Forest Green" in Settings
 - A working DeepSeek Harness installation (the `deepseek-harness` repository checkout)
 - The DSH web app is built and running (`pnpm run dev:web` or `dsh web`)
 
-### Step 1: Place the plugin in the packages directory
+### Method A (recommended): install as a bundle with `dsh plugin add`
 
-Copy or symlink the plugin into the `packages/client/` directory of the deepseek-harness repository:
+The plugin is packaged as an installable **bundle**. Two manifest entries make that work:
+
+- `package.json` declares `"dsh": { "bundle": { "patch": "./cordis.patch.yml" } }` — the bundle layer
+- `cordis.patch.yml` at the package root inserts the plugin row into the composition
+
+`dsh plugin` installs bundles into a profile with a single command, exactly like the built-in `dshmarket`/`dsh-better-sidebar` plugins in the `web` profile.
+
+**1. Build the plugin** (the build config lives in the harness checkout):
 
 ```powershell
-# From the deepseek-harness root:
+cd E:\Deepseek\deepseek-harness
+pnpm run build:lib:client
+```
+
+This emits `packages\client\dsh-theme-colorizer\lib\` (node half `index.js`/`invariant.js` + browser half `client.js`).
+
+**2. Sync the built output into the workspace copy** (the installable artifact):
+
+```powershell
+Copy-Item -Recurse -Force packages\client\dsh-theme-colorizer\lib E:\Deepseek\Workspace\plugins\dsh-theme-colorizer\
+```
+
+**3. Pack a tarball and install it into the `web` profile:**
+
+```powershell
+cd E:\Deepseek\Workspace\plugins\dsh-theme-colorizer
+pnpm pack --pack-destination E:\Deepseek\Workspace\plugins\dist
+dsh plugin --profile web add E:\Deepseek\Workspace\plugins\dist\dsh-theme-colorizer-1.0.0.tgz
+```
+
+That initializes the profile if needed, installs the package, and appends `dsh-theme-colorizer` to the profile's `dsh.profile.bundles`. Verify without booting:
+
+```powershell
+dsh --profile web --dump-config   # shows a "# == dsh-theme-colorizer" layer with the theme-colorizer row
+```
+
+**4. Restart `dsh web`.**
+
+Why a tarball and not a plain `add <directory>` or `file:` spec?
+
+- A plain directory `add` uses pnpm's `link:` — a junction to your source dir. Node resolves the module's **realpath**, so the plugin's `@deepseek-ai/*` imports start walking from `E:\Deepseek\Workspace\...` and never reach the in-box fallback `$DSH_HOME/profiles/node_modules` (the healed module fallback that supplies every `@deepseek-ai/*` package at runtime).
+- `file:` specs mangle Windows drive-letter paths in pnpm (`ENOENT: scandir '<profile>\E:\...'`).
+- A tarball extracts the package inside the profile's own `.pnpm` store, so its realpath stays under `$DSH_HOME/profiles/` and every runtime import resolves through the fallback. That is why the installable manifest declares **no runtime dependencies**: all `@deepseek-ai/*` imports are in-box packages served by the fallback, and `clsx` is inlined into the browser bundle. (`workspace:^` ranges would also break pnpm installs outside the harness workspace — `ERR_PNPM_WORKSPACE_PKG_NOT_FOUND`.)
+
+To update the plugin later: rebuild, re-sync `lib/`, re-pack, then `dsh plugin --profile web add <tarball>` again (or bump the version first). To remove it: `dsh plugin --profile web remove dsh-theme-colorizer`.
+
+### Method B: build-integrated (manual, for development inside the checkout)
+
+Use this only when developing against the harness source tree directly. **Do not combine with Method A** — both would insert the same `theme-colorizer` row id into the composition.
+
+**Step 1: Place the plugin in the packages directory**
+
+Copy the plugin into `packages/client/` of the deepseek-harness repository:
+
+```powershell
 Copy-Item -Recurse E:\Deepseek\Workspace\plugins\dsh-theme-colorizer packages\client\dsh-theme-colorizer
 ```
 
-Or, for development with live edits:
+Or use a junction for live edits:
 
 ```powershell
-# Symlink so changes to the workspace copy are reflected immediately:
 New-Item -ItemType Junction -Path packages\client\dsh-theme-colorizer -Target E:\Deepseek\Workspace\plugins\dsh-theme-colorizer
 ```
 
-### Step 2: Register the plugin as a TypeScript project
+**Step 2: Register the plugin as a TypeScript project**
 
-The DSH build is two-phase: `tsc -b` first compiles every package and emits `lib/types/*.js`, then `tsdown` bundles each package **from** those emitted files. `tsc -b` only compiles packages listed as project references of an aggregate, so the new package must be added to `tsconfig.client.json`:
-
-Edit `tsconfig.client.json` at the repo root and add one line to the `references` array (alphabetical order, e.g. after `./packages/client/ui-theme`):
+The DSH build is two-phase: `tsc -b` compiles every package and emits `lib/types/*.js`, then `tsdown` bundles each package **from** those files. `tsc -b` only compiles packages listed as project references, so add the package to `tsconfig.client.json`:
 
 ```jsonc
 { "path": "./packages/client/dsh-theme-colorizer" },
 ```
 
-The package's own `tsconfig.json` already extends `tsconfig.base.client.json` (which sets `composite: true`) and references its dependencies (`locale`, `runtime`, `ui-slots`, `ui-settings`, `ui-theme`, `settings`, `invariants`, `cordis`), so it is a valid project-reference leaf.
+**Step 3: Add the plugin to the web-app composition**
 
-### Step 3: Add the plugin to the web-app composition
-
-Edit `packages/bundle/web-app/cordis.patch.yml` and add the plugin entry in the `insert` block, under the `dsh.client` rows section (near the other `ui-*` entries):
+In `packages/bundle/web-app/cordis.patch.yml`, add the entry under the `dsh.client` rows section:
 
 ```yaml
-    # Add after the ui-theme entry:
     - id: theme-colorizer
       name: 'dsh-theme-colorizer'
 ```
 
-### Step 4: Add the package as a dependency
+**Step 4: Add the package as a dependency**
 
-Edit `packages/bundle/web-app/package.json` and add `"dsh-theme-colorizer": "workspace:^"` to both `dependencies` and `devDependencies` (or only `dependencies` if the package is not built from source).
+In `packages/bundle/web-app/package.json`, add `"dsh-theme-colorizer": "workspace:^"` to `dependencies` and `devDependencies`.
 
-### Step 5: Install and build
+**Step 5: Install and build**
 
 ```powershell
 cd deepseek-harness
 pnpm install
 pnpm run build:lib:client
-pnpm run build:web
 ```
 
-Do **not** use `pnpm run build --filter dsh-theme-colorizer` — the package has no standalone `build` script, and tsdown alone cannot build it (its entry points are the `lib/types/*.js` files that only the `tsc -b` phase produces).
+Do **not** use `pnpm run build --filter dsh-theme-colorizer` — the package has no standalone `build` script, and tsdown alone cannot build it (its entry points are the `lib/types/*.js` files that only the `tsc -b` phase produces). `pnpm run build:lib:client` runs `tsc -b tsconfig.client.json` then `tsdown --env.DSH_BUILD_FACE client`; the workspace tsdown pass auto-discovers the package through the `packages/*/*` glob.
 
-- `pnpm run build:lib:client` runs `tsc -b tsconfig.client.json` (compiles the new package → emits `lib/types/`), then `tsdown --env.DSH_BUILD_FACE client` (bundles the node-half `lib/index.js` + `lib/invariant.js` and the browser half `lib/client.js`). The workspace tsdown pass auto-discovers the package through the `packages/*/*` glob — no other build wiring is needed.
-- `pnpm run build:web` rebuilds the frontend shell. (Plugin bundles are served at runtime from each package's `lib/client.js`, so this is only needed if the shell itself changed; restarting the server alone is enough in most cases.)
+### Restart the web server (both methods)
 
-### Step 6: Restart the web server
-
-If the web server is already running, restart it:
+If the web server is already running, restart it so the Loader re-reads the composition and the modules scan re-serves the plugin bundle:
 
 ```powershell
 # Using dsh CLI:
@@ -140,13 +181,45 @@ pnpm run dev:web
 4. Click a swatch — the UI colors should update immediately
 5. The selection persists across page reloads (it is stored in the DSH user-settings document)
 
+## Troubleshooting
+
+### `[UNRESOLVED_ENTRY] Cannot resolve entry module lib/types/index.js`
+
+This means tsdown ran before TypeScript emitted `lib/types/index.js` — i.e. `tsc -b` did not compile this package. The DSH build compiles first (`tsc -b` emits `lib/types/*.js`) and bundles second (tsdown reads those files). The two usual causes:
+
+1. **The package is not a project reference.** Add `{ "path": "./packages/client/dsh-theme-colorizer" }` to the `references` array of `tsconfig.client.json` (Method B, Step 2), then run `pnpm run build:lib:client`.
+2. **tsdown ran directly.** Run the full pipeline — `pnpm run build:lib:client` — instead of `tsdown` / `pnpm run bundle` alone. After a successful build, `packages/client/dsh-theme-colorizer/lib/types/` should contain `index.js`, `invariant.js`, and `client/index.js`.
+
+### `cannot get property "theme" without inject`
+
+The client half accesses `ctx.theme` but the plugin's Cordis `inject` array omitted `'theme'`. Cordis refuses to hand out a provided service that was not injected. The plugin declares `inject = ['slots', 'locale', 'connection', 'remote', 'settingsScope', 'theme']` — keep `'theme'` in that list.
+
+### `ERR_PNPM_WORKSPACE_PKG_NOT_FOUND` when installing
+
+The installable manifest must not carry `workspace:^` ranges — those only resolve inside the harness workspace. The bundle's `package.json` deliberately declares no runtime dependencies: every `@deepseek-ai/*` import is an in-box package served by the `$DSH_HOME/profiles/node_modules` fallback at runtime, and `clsx` is inlined into the browser bundle.
+
+### `ENOENT: scandir '<profile>\E:\...'` when using a `file:` spec
+
+pnpm on Windows mangles drive-letter paths in `file:` specs. Install from a packed tarball instead (Method A, step 3).
+
+### Nothing changes after picking a theme
+
+- Check the browser console for the "cannot get property" error above (stale bundle: rebuild and re-sync `lib/`).
+- Confirm the settings row appears: the composition must contain the `theme-colorizer` row (`dsh --profile web --dump-config`). If you installed with Method A, do **not** also keep a `theme-colorizer` row in `packages/bundle/web-app/cordis.patch.yml` — a duplicate row id fails the load.
+
 ## File structure
 
 ```
 dsh-theme-colorizer/
-  package.json              # Package manifest with dsh.client metadata
-  tsconfig.json             # TypeScript config (extends tsconfig.base.client.json)
-  tsdown.config.ts          # Build config using the shared clientBundle preset
+  package.json              # Bundle + client manifest (dsh.bundle / dsh.client), no runtime deps
+  cordis.patch.yml          # Bundle patch: inserts the theme-colorizer row
+  tsconfig.json             # TypeScript config (extends tsconfig.base.client.json, used for the harness build)
+  tsdown.config.ts          # Build config using the shared clientBundle preset (harness build only)
+  lib/                      # Built output (copied from the harness build before packing)
+    index.js                # Host-side entry (bundled)
+    invariant.js            # Companion entry (bundled)
+    client.js               # Browser bundle
+    types/                  # Emitted declarations
   src/
     index.ts                # Host-side entry: registers settings namespace
     invariant.ts            # Companion plugin for invariant checks
