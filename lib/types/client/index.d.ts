@@ -12,9 +12,9 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 /** Required services. `theme` is injected so `ctx.theme` is guaranteed by apply time. */
 export declare const inject: string[];
 /**
- * Client plugin body: apply the stored color theme as an override layer and
- * register the feature-owned Color Theme preference row into the General
- * section's item slot.
+ * Client plugin body: read the stored color theme, apply it as an override
+ * layer, and register the feature-owned Color Theme preference row into the
+ * General section's item slot.
  * @param ctx - client cordis context.
  */
 export declare function apply(ctx: ClientContext): void;

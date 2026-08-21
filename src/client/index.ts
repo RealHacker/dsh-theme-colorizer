@@ -4,6 +4,13 @@
  *    theme's `--dsw-alias-*` overrides on top of the active base palette.
  * 2. A settings General section row for the user to pick a color theme.
  *
+ * Persistence is browser-local (`localStorage`), not the DSH user-settings
+ * document: the Host API gateway only exposes settings namespaces on a
+ * curated allowlist, so a plugin-owned namespace cannot be written through the
+ * wire (`settings-not-exposed`). localStorage keeps the plugin self-contained
+ * and the choice survives page refreshes; a `storage` listener keeps other
+ * tabs in sync.
+ *
  * The color theme is independent of the light/dark/system preference: the user
  * picks a base palette through the built-in Appearance row, and a color theme
  * through this row. Both layers compose through the theme service's override
@@ -13,8 +20,6 @@ import type { BoundActions } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
 // Type-only: the ctx.theme Context merge so we can read the theme service.
 import type {} from '@deepseek-ai/dsh-client-ui-theme/client'
-// Type-only: pulls the settings scope Context merge (ctx.settingsScope).
-import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 // Type-only: pulls the locale plugin's Context merge (ctx.locale).
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type { ThemeColorRowInjected } from './ThemeColorRow.tsx'
@@ -23,8 +28,8 @@ import { createThemeColorizerStore } from './settings-store.ts'
 import { COLOR_THEMES } from './color-themes.ts'
 import { en, zh, type ThemeColorizerKey } from './locales.ts'
 import {
-  COLOR_THEME_NAMESPACE, DEFAULT_COLOR_THEME, isColorThemeId,
-  type ColorThemeId, type ColorThemeSettings,
+  COLOR_THEME_STORAGE_KEY, DEFAULT_COLOR_THEME, isColorThemeId,
+  type ColorThemeId,
 } from '../theme-color-settings.ts'
 
 export type { ThemeColorRowComponentProps, ThemeColorRowInjected } from './ThemeColorRow.tsx'
@@ -42,17 +47,15 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 }
 
 /** Required services. `theme` is injected so `ctx.theme` is guaranteed by apply time. */
-export const inject = ['slots', 'locale', 'connection', 'remote', 'settingsScope', 'theme']
+export const inject = ['slots', 'locale', 'theme']
 
 /**
- * Client plugin body: apply the stored color theme as an override layer and
- * register the feature-owned Color Theme preference row into the General
- * section's item slot.
+ * Client plugin body: read the stored color theme, apply it as an override
+ * layer, and register the feature-owned Color Theme preference row into the
+ * General section's item slot.
  * @param ctx - client cordis context.
  */
 export function apply(ctx: ClientContext): void {
-  const host = ctx.settingsScope.bind<ColorThemeSettings>({ namespace: COLOR_THEME_NAMESPACE })
-
   ctx.effect(() => ctx.locale.register(SETTINGS_NS, { zh, en }), 'theme-colorizer: settings row dictionaries')
 
   // Keep the active override layer handle so we can swap it on theme change.
@@ -67,26 +70,29 @@ export function apply(ctx: ClientContext): void {
     }
   }
 
-  // Read the stored preference and apply it.
-  const section = host.getSnapshot()
-  let currentTheme: ColorThemeId = DEFAULT_COLOR_THEME
-  if (section.value && isColorThemeId(section.value.theme)) {
-    currentTheme = section.value.theme
+  /** Read the stored color theme id, falling back to the default. */
+  function readStored(): ColorThemeId {
+    try {
+      const raw = localStorage.getItem(COLOR_THEME_STORAGE_KEY)
+      if (raw !== null && isColorThemeId(raw)) return raw
+    } catch {
+      // Storage unavailable (private mode, sandboxed iframe) — keep the default.
+    }
+    return DEFAULT_COLOR_THEME
   }
-  applyTheme(currentTheme)
 
-  // Re-apply on settings scope changes.
-  ctx.effect(() => {
-    const unsub = host.subscribe(() => {
-      const snap = host.getSnapshot()
-      if (snap.value && isColorThemeId(snap.value.theme)) {
-        currentTheme = snap.value.theme
-        applyTheme(currentTheme)
-        bound?.sync(currentTheme)
-      }
-    })
-    return unsub
-  }, 'theme-colorizer: scope subscription')
+  /** Persist one color theme id; failures are non-fatal. */
+  function persist(id: ColorThemeId): void {
+    try {
+      localStorage.setItem(COLOR_THEME_STORAGE_KEY, id)
+    } catch {
+      // Storage unavailable — the theme still applies for this session.
+    }
+  }
+
+  // Read the stored preference and apply it (synchronous — no first-paint race).
+  let currentTheme: ColorThemeId = readStored()
+  applyTheme(currentTheme)
 
   // Register the General settings row.
   const store = createThemeColorizerStore()
@@ -99,7 +105,7 @@ export function apply(ctx: ClientContext): void {
         currentTheme = id
         applyTheme(id)
         bound?.sync(id)
-        void host.set('theme', id)
+        persist(id)
       },
     }
   }
@@ -111,4 +117,18 @@ export function apply(ctx: ClientContext): void {
     locale: SETTINGS_NS,
     inject: injected,
   }, ThemeColorRow))
+
+  // Keep other tabs in sync: the storage event fires only in tabs that did
+  // not write the value.
+  ctx.effect(() => {
+    const onStorage = (event: StorageEvent): void => {
+      if (event.key !== COLOR_THEME_STORAGE_KEY) return
+      const next = readStored()
+      currentTheme = next
+      applyTheme(next)
+      bound?.sync(next)
+    }
+    window.addEventListener('storage', onStorage)
+    return () => { window.removeEventListener('storage', onStorage) }
+  }, 'theme-colorizer: cross-tab storage listener')
 }

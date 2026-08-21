@@ -8,32 +8,34 @@ A DeepSeek Harness (DSH) plugin that adds customizable color themes to the DeepS
 
 - **5 color themes**: Ocean Blue, Forest Green, Sunset Orange, Royal Purple, Monochrome
 - **Settings page integration**: a "Color Theme" row appears in the General section of the Settings panel
-- **Persisted preference**: the user's choice is stored in the DSH user-settings document and survives restarts
+- **Persisted preference**: the user's choice is kept in browser `localStorage` and survives page refreshes
 - **Composes with the built-in Appearance row**: the color theme is independent of the light/dark/system preference — both layers compose through the theme service's override stacking
 
 ## How it works
 
 ### The DSH plugin loading model
 
-A DSH plugin is a Cordis plugin module. It exports an `apply(ctx)` function that the Cordis loader calls with a **context** (`ctx`). Every registration the plugin makes — settings namespaces, theme overrides, slot registrations — is an effect on that context, so unloading the plugin automatically tears down its contributions.
+A DSH plugin is a Cordis plugin module. It exports an `apply(ctx)` function that the Cordis loader calls with a **context** (`ctx`). Every registration the plugin makes — theme overrides, slot registrations — is an effect on that context, so unloading the plugin automatically tears down its contributions.
 
 This plugin has **two halves** because it contributes to both the Host (Node.js server) and the Client (browser) sides of the DSH web application:
 
 ### Host side (`src/index.ts`)
 
-The Host half runs in the Node.js process. It registers a **settings namespace** (`theme-colorizer`) with the DSH settings service. This namespace stores the user's selected color theme id in the user-settings document (e.g., `settings.yml`). The registration is an effect on the plugin's fiber, so disposing the plugin removes the namespace.
+The Host half is a loadable but inert entry: the row in the composition must resolve a package main, and the browser plugin graph is served from the package's `./client` export. There is **no host-side work** because persistence is client-side: the Host API gateway only exposes settings namespaces on a curated allowlist (`WEB_SETTINGS_NAMESPACES` in the apiproxy), and plugin-owned exposure is deferred harness work — a write to an unlisted namespace is refused with `settings-not-exposed`. Keeping the preference in `localStorage` makes the plugin fully self-contained (no harness source changes, no host rebuild).
 
-**When loaded**: at server startup, when the Loader reads `cordis.yml` and mounts this plugin entry. The Host half injects `['settings']`, so it waits until the settings service exists before running.
+**When loaded**: at server startup, when the Loader reads the composition and mounts this plugin entry. The host half's `apply` runs and returns immediately.
 
 ### Client side (`src/client/index.ts`)
 
 The Client half runs in the browser. It:
 
-1. **Binds the settings scope** — connects to the Host's `theme-colorizer` namespace through the `ctx.settingsScope` transport. It reads the stored color theme id and subscribes to changes.
+1. **Reads the stored color theme** — synchronously from `localStorage` under the key `dsh-theme-colorizer:theme` (falling back to the default), so there is no first-paint race after a refresh.
 
 2. **Applies token overrides** — calls `ctx.theme.overrideTokens('dsh-theme-colorizer', tokens)` to overlay the selected theme's `--dsw-alias-*` CSS custom properties on top of the active base palette. The theme service composes override layers in stacking order; later layers win per-token. The plugin's layer is identified by the source string `'dsh-theme-colorizer'`, so re-calling with the same source replaces the layer atomically.
 
-3. **Registers a settings row** — injects into the `settings.general.item` slot and registers a `ThemeColorRow` React component that renders the five color-theme swatches. The component receives the current selection and a `setColorTheme` callback through its inject face.
+3. **Persists the selection** — writes the chosen id back to `localStorage` on every change; a `storage` event listener keeps other open tabs in sync.
+
+4. **Registers a settings row** — injects into the `settings.general.item` slot and registers a `ThemeColorRow` React component that renders the five color-theme swatches. The component receives the current selection and a `setColorTheme` callback through its inject face.
 
 **When loaded**: when the browser's module loader constructs the `window.__DSH_BOOT__` plugin graph. The `dsh.client` manifest in `package.json` declares this is a web plugin with `immediately: false`, so it loads during the normal plugin graph initialization (not in the stage-one prefetch tier).
 
@@ -49,12 +51,13 @@ The `ThemeColorRow` component renders inside the General section of the Settings
 ```
 User picks "Forest Green" in Settings
   → ThemeColorRow calls setColorTheme('forest-green')
-  → Client plugin writes to settings scope (Host persists it)
+  → Client plugin persists it to localStorage (dsh-theme-colorizer:theme)
   → Client plugin calls ctx.theme.overrideTokens('dsh-theme-colorizer', forestTokens)
   → ThemeRuntime publishes theme/change event
   → ui-layout's ThemePresenter reads the new snapshot
   → CSS variables on <body> update
   → All components re-render with new colors
+  → On the next page load, apply() reads localStorage and re-applies the theme
 ```
 
 ## Installation
@@ -221,12 +224,12 @@ dsh-theme-colorizer/
     client.js               # Browser bundle
     types/                  # Emitted declarations
   src/
-    index.ts                # Host-side entry: registers settings namespace
+    index.ts                # Host-side entry: inert apply (persistence is client-side)
     invariant.ts            # Companion plugin for invariant checks
-    theme-color-settings.ts # Shared settings schema and types
+    theme-color-settings.ts # Shared constants, types, and the localStorage key
     css-modules.d.ts        # Type declarations for CSS Module imports
     client/
-      index.ts              # Client-side entry: applies theme overrides, registers settings row
+      index.ts              # Client-side entry: reads/persists theme, applies overrides, registers row
       color-themes.ts       # Theme definitions (token overrides for each color theme)
       ThemeColorRow.tsx      # React component for the settings row
       ThemeColorRow.module.css # Styles for the settings row
@@ -237,5 +240,6 @@ dsh-theme-colorizer/
 ## Known Limitations and Deferred Work
 
 - **Color theme does not affect the scrollbar or code-highlighting colors** — those are styled by separate stylesheets (`scrollbar.css`, `shiki.css`) that use their own token sets. A future version could override those tokens as well.
-- **No custom theme authoring** — the five themes are built in. A future version could allow users to define custom themes through the settings document or a theme editor.
+- **Persistence is per-browser** — the choice lives in `localStorage`, so it does not follow the user across machines or browsers. The DSH settings document would be the natural home, but the Host API gateway does not expose plugin-owned settings namespaces yet (`settings-not-exposed` is a deliberate allowlist boundary; see `WEB_SETTINGS_NAMESPACES` in the apiproxy). If the harness adds plugin-owned exposure, migrate the persistence to the settings seam.
+- **No custom theme authoring** — the five themes are built in. A future version could allow users to define custom themes.
 - **The active theme is not reflected in the initial HTML bootstrap** — the first paint before the client plugin tree activates uses the default theme. The built-in theme bootstrap (`boot-theme.ts`) only handles the light/dark/system preference. A future version could also embed the color-theme tokens in the bootstrap script.
