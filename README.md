@@ -62,6 +62,13 @@ User picks "Forest Green" in Settings
 
 ## Installation
 
+### Quick Installation
+
+Execute this command:
+```
+dsh plugin --profile web add dist\dsh-theme-colorizer-1.0.1.tgz
+```
+
 ### Prerequisites
 
 - A working DeepSeek Harness installation (the `deepseek-harness` repository checkout)
